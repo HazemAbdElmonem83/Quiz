@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f5f7;color:#222}
+#bar{position:sticky;top:0;background:#1f2a44;color:#fff;padding:8px 16px;display:none;justify-content:space-between;align-items:center;z-index:5}
+#cam{width:120px;border-radius:6px;border:2px solid #4caf50}
+main{max-width:900px;margin:16px auto;padding:0 12px}
+.card{background:#fff;border-radius:8px;padding:14px;margin:12px 0;box-shadow:0 1px 3px #0002}
+textarea{width:100%;box-sizing:border-box;font:13px/1.4 monospace;min-height:130px}
+pre{background:#111;color:#8f8;padding:8px;white-space:pre-wrap;max-height:260px;overflow:auto;border-radius:4px}
+button{padding:7px 14px;border:0;border-radius:5px;background:#2563eb;color:#fff;cursor:pointer}
+input{padding:7px;margin:4px 0;width:100%;box-sizing:border-box}
+#warn{position:fixed;top:60px;left:50%;transform:translateX(-50%);background:#d32f2f;color:#fff;padding:10px 20px;border-radius:6px;display:none;z-index:9}
+</style></head><body>
+<div id="warn"></div>
+<div id="fsGate" style="display:none;position:fixed;inset:0;background:#111e;color:#fff;z-index:99;text-align:center;padding-top:25vh"><h2>Fullscreen is required</h2><p>The quiz is hidden until you return to fullscreen.</p><button onclick="document.documentElement.requestFullscreen()">Return to fullscreen</button></div>
+<div id="bar"><div><b id="who"></b> &nbsp; ⏱ <span id="timer"></span> &nbsp; ⚠ <span id="vc">0</span>/<span id="vmax"></span></div>
+<video id="cam" autoplay muted playsinline></video></div>
+<main>
+<div id="login" class="card">
+ <h2>Machine Learning Challenge Quiz</h2>
+ <p>Rules: camera must stay on, face visible alone, no phones, no tab switching, no copy/paste, fullscreen only.
+ Violations are logged with photos. After the limit your quiz is auto-submitted. Photos are saved for academic integrity review only.</p>
+ <input id="name" placeholder="Full name"><input id="sid" placeholder="Student ID"><input id="code" placeholder="Access code" type="password">
+ <label><input type="checkbox" id="agree" style="width:auto"> I agree to camera monitoring</label><br><br>
+ <button onclick="begin()">Start</button> <span id="status"></span>
+</div>
+<div id="quiz"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
+<script>
+const Q=[
+{id:'q1',t:'Q1 (2) Import pandas, read property_listings.csv into df, show first 5 rows.',c:"# Q1\n"},
+{id:'q2a',t:'Q2a (3) Inspect: shape, info, isnull().sum(), missing %, duplicated().sum(), unique values of text column.',c:"# Q2a\n"},
+{id:'q2b',t:'Q2b (4) Name the 4 errors and how you fix each.',text:1},
+{id:'q2c',t:"Q2c (8) Fix the 4 errors in the correct order. Property_Type: Apartment→0, Villa→1, Townhouse→2, Studio→3.",c:"# Q2c\n"},
+{id:'q2d',t:'Q2d (1) Verify: shape, missing, duplicates, df.info().',c:"# Q2d\n"},
+{id:'q3',t:'Q3 (3) Split x / y (label Sold_Fast), then 75/25 train/test, random_state=42.',c:"# Q3\n"},
+{id:'q4',t:'Q4 (5) Choose ONE: KNN (n_neighbors 1..15) or Decision Tree (max_depth 1..10, random_state=42). Loop, print best value, train final model, y_pred.',c:"# Q4 (write which model you chose)\n"},
+{id:'q5',t:'Q5 (3) Print accuracy, confusion matrix, classification report.',c:"# Q5\n"},
+{id:'q5w',t:'Q5 (1) Which class is harder to predict, and how do you know?',text:1}];
+let ME={}, py, ended=false, viol=0, MAX=5, END=0, outs={};
+
+function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+const API='https://script.google.com/macros/s/AKfycbySd_oUlKTX8dUsx7eK7DsPXIUsH7T8qb5c9P5A3v9Owu2ozbluToMw1afnXEMBh9Sm/exec';
+async function srv(fn,...a){
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args:a})});
+  const j=await r.json(); if(!j.ok)throw new Error(j.error); return j.result;
+}
+
+async function begin(){
+  const name=document.getElementById('name').value.trim(), id=document.getElementById('sid').value.trim(), code=document.getElementById('code').value;
+  const st=document.getElementById('status');
+  try{await document.documentElement.requestFullscreen()}catch(e){}
+  if(!document.getElementById('agree').checked){st.textContent='Please accept camera monitoring.';return}
+  try{
+    st.textContent='Starting camera...';
+    const stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480}});
+    document.getElementById('cam').srcObject=stream;
+    const r=await srv('startQuiz',name,id,code);
+    if(!r.ok){if(document.fullscreenElement)document.exitFullscreen();st.textContent=r.msg;stream.getTracks().forEach(t=>t.stop());return}
+    ME={name,id}; MAX=r.max; END=r.endsAt; window.CSV=r.csv;
+    document.getElementById('login').style.display='none';
+    document.getElementById('bar').style.display='flex';
+    document.getElementById('who').textContent=name+' ('+id+')';
+    document.getElementById('vmax').textContent=MAX;
+    build(); lockdown(); tick(); setInterval(tick,1000); setInterval(()=>save(false),30000);
+    initPython(); initVision();
+  }catch(e){if(document.fullscreenElement)document.exitFullscreen();st.textContent='Error: '+(e.message||e)+' (camera permission is required)'}
+}
+
+function build(){
+  const q=document.getElementById('quiz');
+  Q.forEach(x=>{
+    q.insertAdjacentHTML('beforeend',`<div class="card"><b>${x.t}</b><textarea id="${x.id}" ${x.text?'placeholder="Write your answer"':''}>${x.c||''}</textarea>`+
+    (x.text?'':`<br><button onclick="run('${x.id}')">▶ Run</button><pre id="o_${x.id}" style="display:none"></pre>`)+`</div>`);
+  });
+  q.insertAdjacentHTML('beforeend','<button onclick="finish(\'manual\')" style="background:#c62828">Submit quiz</button><p id="pystat">Loading Python (pandas, scikit-learn)… first load takes ~1 min.</p>');
+  document.querySelectorAll('textarea').forEach(t=>t.addEventListener('keydown',e=>{
+    if(e.key==='Tab'){e.preventDefault();const s=t.selectionStart;t.value=t.value.slice(0,s)+'    '+t.value.slice(t.selectionEnd);t.selectionStart=t.selectionEnd=s+4}}));
+}
+
+async function initPython(){
+  py=await loadPyodide();
+  await py.loadPackage(['pandas','scikit-learn']);
+  py.FS.writeFile('property_listings.csv',window.CSV);
+  py.runPython(`
+import ast,sys,io,contextlib
+def _run(code):
+    buf=io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        try:
+            t=ast.parse(code); last=None
+            if t.body and isinstance(t.body[-1],ast.Expr): last=ast.Expression(t.body.pop().value)
+            exec(compile(t,'<q>','exec'),globals())
+            if last is not None:
+                v=eval(compile(last,'<q>','eval'),globals())
+                if v is not None: print(repr(v) if not hasattr(v,'to_string') else v.to_string())
+        except Exception as e: print('Error:',repr(e))
+    return buf.getvalue()`);
+  document.getElementById('pystat').textContent='Python ready ✔';
+}
+async function run(id){
+  const o=document.getElementById('o_'+id); o.style.display='block';
+  if(!py){o.textContent='Python still loading…';return}
+  o.textContent=py.globals.get('_run')(document.getElementById(id).value); outs[id]=o.textContent;
+}
+
+// ---------- Anti-cheat ----------
+function warn(msg){const w=document.getElementById('warn');w.textContent='⚠ '+msg;w.style.display='block';setTimeout(()=>w.style.display='none',4000)}
+const last={};
+function violation(type,detail){
+  if(ended)return; const n=Date.now(); if(last[type]&&n-last[type]<8000)return; last[type]=n;
+  viol++; document.getElementById('vc').textContent=viol; warn(type+(detail?': '+detail:''));
+  srv('logEvent',ME.id,type,detail||'').catch(()=>{}); snap(type);
+  if(viol>=MAX) finish('auto: too many violations');
+}
+function lockdown(){
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)violation('TAB_SWITCH')});
+  window.addEventListener('blur',()=>violation('WINDOW_BLUR'));
+  document.addEventListener('fullscreenchange',()=>{const g=document.getElementById('fsGate');if(!document.fullscreenElement&&!ended){violation('EXIT_FULLSCREEN');g.style.display='block'}else g.style.display='none'});
+  if(!document.fullscreenElement)document.getElementById('fsGate').style.display='block';
+  ['copy','cut','paste','contextmenu','drop'].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();violation('BLOCKED_'+ev.toUpperCase())}));
+  document.addEventListener('keydown',e=>{if(e.key==='PrintScreen'||(e.ctrlKey&&['c','v','x','p','s','u'].includes(e.key.toLowerCase())&&e.target.tagName!=='X')){if(!(e.ctrlKey&&['c','v','x'].includes(e.key.toLowerCase())))e.preventDefault()}});
+  window.addEventListener('beforeunload',e=>{if(!ended){e.preventDefault();e.returnValue=''}});
+}
+function snap(reason){
+  const v=document.getElementById('cam'); if(!v.videoWidth)return;
+  const c=document.createElement('canvas'); c.width=320; c.height=240; c.getContext('2d').drawImage(v,0,0,320,240);
+  srv('saveSnapshot',ME.id,c.toDataURL('image/jpeg',0.6),reason).catch(()=>{});
+}
+async function initVision(){
+  const V=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const fs=await V.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const M='https://storage.googleapis.com/mediapipe-models/';
+  const face=await V.FaceDetector.createFromOptions(fs,{baseOptions:{modelAssetPath:M+'face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'},runningMode:'VIDEO',minDetectionConfidence:0.5});
+  const obj=await V.ObjectDetector.createFromOptions(fs,{baseOptions:{modelAssetPath:M+'object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'},runningMode:'VIDEO',scoreThreshold:0.4,maxResults:5});
+  const v=document.getElementById('cam'); let none=0, away=0, k=0; setInterval(()=>snap('periodic'),20000);
+  setInterval(()=>{
+    if(ended||!v.videoWidth)return; const t=performance.now();
+    const f=face.detectForVideo(v,t).detections;
+    if(f.length===0){if(++none>=3)violation('NO_FACE')}else none=0;
+    if(f.length>1)violation('MULTIPLE_FACES',f.length+' faces');
+    if(f.length===1){const p=f[0].keypoints; // 0 eye,1 eye,2 nose
+      const mid=(p[0].x+p[1].x)/2, d=Math.abs(p[0].x-p[1].x)||1, yaw=(p[2].x-mid)/d;
+      if(Math.abs(yaw)>0.4){if(++away>=4)violation('LOOKING_AWAY')}else away=0;}
+    if(++k%2===0){const o=obj.detectForVideo(v,t+1).detections;
+      if(o.some(d=>['cell phone','book','laptop'].includes(d.categories[0].categoryName)))violation('FORBIDDEN_OBJECT',o.map(d=>d.categories[0].categoryName).join(','))}
+  },1000);
+}
+
+// ---------- Timer / submit ----------
+function answers(){const a={};Q.forEach(x=>a[x.id]={answer:document.getElementById(x.id).value,output:outs[x.id]||''});a.violations=viol;return a}
+function save(final,reason){return srv('saveAnswers',ME.id,answers(),final,reason)}
+function tick(){const s=Math.max(0,Math.round((END-Date.now())/1000));
+  document.getElementById('timer').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+  if(s===0&&!ended)finish('time up')}
+async function finish(reason){
+  if(ended)return; ended=true; await save(true,reason).catch(()=>{});
+  document.getElementById('cam').srcObject.getTracks().forEach(t=>t.stop());
+  if(document.fullscreenElement)document.exitFullscreen();
+  document.body.innerHTML='<main><div class="card"><h2>Submitted ✔</h2><p>Reason: '+esc(reason)+'. You may close this page.</p></div></main>';
+}
+</script></body></html>
