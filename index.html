@@ -175,7 +175,7 @@ async function initVision(){
 }
 
 // ---------- Timer / submit ----------
-function answers(){const a={};Q.forEach(x=>a[x.id]={answer:document.getElementById(x.id).value,output:outs[x.id]||''});a.violations=viol;return a}
+function answers(){const a={};Q.forEach(x=>a[x.id]={q:x.t,answer:document.getElementById(x.id).value,output:outs[x.id]||''});a.violations=viol;return a}
 function save(final,reason){return srv('saveAnswers',ME.id,answers(),final,reason)}
 function tick(){const s=Math.max(0,Math.round((END-Date.now())/1000));
   document.getElementById('timer').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
