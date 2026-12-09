@@ -43,7 +43,7 @@ const Q=[
 let ME={}, py, ended=false, viol=0, MAX=5, END=0, outs={};
 
 function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
-const API='https://script.google.com/macros/s/AKfycbySd_oUlKTX8dUsx7eK7DsPXIUsH7T8qb5c9P5A3v9Owu2ozbluToMw1afnXEMBh9Sm/exec';
+const API='https://script.google.com/macros/s/AKfycbxCkQ-cWY-NJEkI-LDFLRyz9k725f-lZ0b32E0y1KPlsa-BkfFDdhR-FwuWRvBwkEWd/exec';
 async function srv(fn,...a){
   const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args:a})});
   const j=await r.json(); if(!j.ok)throw new Error(j.error); return j.result;
